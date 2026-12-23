@@ -1,9 +1,9 @@
-use std::cell::RefCell;
+use std::{cell::RefCell, fs, path::Path};
 
 use gtk::{
     cairo::{Context, Format, ImageSurface, Operator},
     glib::prelude::*,
-    prelude::WidgetExt,
+    prelude::{DisplayExtManual, WidgetExt},
 };
 use tauri::{
     ipc::{InvokeBody, Request},
@@ -22,14 +22,76 @@ thread_local! {
     static FRAME: RefCell<Option<Frame>> = const { RefCell::new(None) };
 }
 
+pub fn should_use_xwayland_gtk(is_wayland: bool) -> bool {
+    should_use_xwayland_gtk_from(
+        is_wayland,
+        std::env::var_os("GDK_BACKEND").is_some_and(|value| !value.is_empty()),
+        std::env::var_os("DISPLAY").is_some_and(|value| !value.is_empty()),
+    )
+}
+
+fn should_use_xwayland_gtk_from(
+    is_wayland: bool,
+    has_gdk_backend: bool,
+    has_display: bool,
+) -> bool {
+    is_wayland && !has_gdk_backend && has_display
+}
+
+pub fn is_gtk_wayland() -> bool {
+    gtk::gdk::Display::default().is_some_and(|display| display.backend().is_wayland())
+}
+
+pub fn should_use_cpu_rendering() -> bool {
+    if let Some(value) = std::env::var_os("YIERBUBU_FORCE_CPU_RENDERING") {
+        return value == "1" || value.eq_ignore_ascii_case("true");
+    }
+    if std::env::var_os("WEBKIT_SKIA_ENABLE_CPU_RENDERING")
+        .is_some_and(|value| value == "1" || value.eq_ignore_ascii_case("true"))
+    {
+        return true;
+    }
+    has_virtual_or_unknown_gpu(Path::new("/sys/class/drm"))
+}
+
+fn has_virtual_or_unknown_gpu(drm_dir: &Path) -> bool {
+    let Ok(entries) = fs::read_dir(drm_dir) else {
+        return true;
+    };
+    let mut found_physical = false;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name_str) = name.to_str() else {
+            continue;
+        };
+        if !name_str.starts_with("card") || name_str.contains('-') {
+            continue;
+        }
+        let Ok(vendor) = fs::read_to_string(entry.path().join("device/vendor")) else {
+            continue;
+        };
+        match vendor.trim().to_ascii_lowercase().as_str() {
+            // Virtio/RedHat, VMware, VirtualBox, QEMU/Bochs, Cirrus, QXL
+            "0x1af4" | "0x15ad" | "0x80ee" | "0x1234" | "0x1013" | "0x1b36" => return true,
+            // AMD, Intel, NVIDIA physical GPUs
+            "0x1002" | "0x8086" | "0x10de" => found_physical = true,
+            _ => {}
+        }
+    }
+    !found_physical
+}
+
 pub fn install(window: &WebviewWindow, use_native_frames: bool) -> tauri::Result<()> {
+    let cpu_rendering = should_use_cpu_rendering();
     window.with_webview(move |view| {
         let view = view.inner();
-        if let Some(settings) = WebViewExt::settings(&view) {
-            // WebKitGTK's accelerated canvas can drop filled paths on virtual GPUs.
-            // The runtime property is available from WebKitGTK 2.46 onward.
-            if settings.find_property("enable-2d-canvas-acceleration").is_some() {
-                settings.set_property("enable-2d-canvas-acceleration", false);
+        if cpu_rendering {
+            if let Some(settings) = WebViewExt::settings(&view) {
+                // WebKitGTK's accelerated canvas can drop filled paths on virtual GPUs.
+                // The runtime property is available from WebKitGTK 2.46 onward.
+                if settings.find_property("enable-2d-canvas-acceleration").is_some() {
+                    settings.set_property("enable-2d-canvas-acceleration", false);
+                }
             }
         }
         if !use_native_frames {
@@ -161,5 +223,13 @@ mod tests {
             u32::from_ne_bytes(data[4..8].try_into().unwrap()),
             0x80000080
         );
+    }
+
+    #[test]
+    fn selects_xwayland_gtk_only_when_wayland_has_display_and_no_override() {
+        assert!(should_use_xwayland_gtk_from(true, false, true));
+        assert!(!should_use_xwayland_gtk_from(true, true, true));
+        assert!(!should_use_xwayland_gtk_from(true, false, false));
+        assert!(!should_use_xwayland_gtk_from(false, false, true));
     }
 }

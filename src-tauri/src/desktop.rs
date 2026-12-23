@@ -187,7 +187,7 @@ impl Default for Preferences {
             power_saving: false,
             headphones: false,
             accessories: BTreeMap::new(),
-            devices_face_pet: false,
+            devices_face_pet: true,
             keyboard_layout: KeyboardLayout::default(),
             update_mode: UpdateMode::Manual,
             rest_reminder: RestReminder::default(),
@@ -635,6 +635,10 @@ pub struct PetSettings {
     over_fullscreen: bool,
     #[cfg(target_os = "linux")]
     linux_input: crate::pet_input::linux::InputStatus,
+    #[cfg(target_os = "linux")]
+    linux_native_frames: bool,
+    #[cfg(target_os = "linux")]
+    linux_wayland_window: bool,
 }
 
 #[tauri::command]
@@ -689,6 +693,10 @@ pub fn get_pet_settings(app: AppHandle, desktop: State<'_, Desktop>) -> PetSetti
             .try_state::<crate::pet_input::linux::PetInput>()
             .map(|input| input.status())
             .unwrap_or(crate::pet_input::linux::InputStatus::Unavailable),
+        #[cfg(target_os = "linux")]
+        linux_native_frames: !crate::pet_input::linux::is_wayland(),
+        #[cfg(target_os = "linux")]
+        linux_wayland_window: crate::linux_presentation::is_gtk_wayland(),
     }
 }
 
@@ -1596,7 +1604,7 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(not(windows))]
     let window = {
         let builder = WebviewWindowBuilder::from_config(app, &config)?;
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         let builder = builder.visible_on_all_workspaces(true);
         builder.build()?
     };
@@ -1653,6 +1661,10 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(target_os = "linux")]
     app.manage(crate::pet_input::linux::PetInput::start(app.handle().clone()));
     window.show()?;
+    #[cfg(target_os = "linux")]
+    if initial.always_on_top {
+        let _ = window.set_always_on_top(true);
+    }
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     if click_through {
         if let Err(error) = window.set_ignore_cursor_events(true) {
@@ -2221,6 +2233,13 @@ fn set_visible(window: &WebviewWindow, desktop: &Desktop, visible: bool) -> taur
         #[cfg(windows)]
         set_webview_suspended(window, false);
         window.show()?;
+        #[cfg(target_os = "linux")]
+        {
+            let always_on_top = desktop.file.lock().unwrap().saved.preferences.always_on_top;
+            if always_on_top {
+                let _ = window.set_always_on_top(true);
+            }
+        }
         if desktop.click_through.load(Ordering::Relaxed) {
             let _ = window.set_ignore_cursor_events(true);
         }

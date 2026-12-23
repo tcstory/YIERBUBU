@@ -118,6 +118,8 @@ export interface PetSettings {
   lowPowerMode?: boolean;
   overFullscreen?: boolean;
   linuxInput?: LinuxInputStatus;
+  linuxNativeFrames?: boolean;
+  linuxWaylandWindow?: boolean;
 }
 
 export type ManualCheckResult =
@@ -139,7 +141,7 @@ export interface UpdatePromptState {
 }
 
 export type MacosInputStatus = 'running' | 'paused' | 'needsPermission' | 'unavailable' | 'unsupported';
-export type LinuxInputStatus = 'running' | 'wayland' | 'unavailable';
+export type LinuxInputStatus = 'running' | 'waylandEvdev' | 'wayland' | 'unavailable';
 
 declare global {
   interface Window {

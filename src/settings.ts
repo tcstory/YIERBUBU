@@ -77,7 +77,8 @@ const packStatus = document.querySelector<HTMLParagraphElement>('#pack-status')!
 const characterPackList = document.querySelector<HTMLUListElement>('#character-pack-list')!;
 const linuxInputLabels: Record<LinuxInputStatus, string> = {
   running: 'X11 全局键鼠同步已就绪，可通过桌宠右键菜单暂停。',
-  wayland: '当前为 Wayland 会话，仅响应桌宠窗口内的键鼠。要在其他应用输入时同步动作，请注销后在登录界面选择「Ubuntu on Xorg」。窗口置顶和位置恢复也可能受 Wayland 限制。',
+  waylandEvdev: 'Wayland 全局键鼠同步已就绪（evdev），可通过桌宠右键菜单暂停。',
+  wayland: '当前为 Wayland 会话且暂无 /dev/input/event* 读取权限，目前仅响应桌宠窗口内的键鼠。可执行 sudo usermod -aG input $USER 并重新登录以启用全局键鼠同步，或使用「Ubuntu on Xorg」会话。',
   unavailable: '无法启动全局键鼠同步。请确认使用「Ubuntu on Xorg」会话，并已安装 libx11-6 和 libxi6，然后重新打开应用。',
 };
 const macosInputLabels: Record<MacosInputStatus, { action?: string; detail: string }> = {
@@ -606,6 +607,7 @@ async function loadSettings(): Promise<void> {
       macosInput,
       overFullscreen,
       linuxInput,
+      linuxWaylandWindow,
     } = await tauri.core.invoke<PetSettings>('get_pet_settings');
     appVersionLabel.textContent = `当前版本 ${formatVersion(appVersion)}`;
     currentGameMode = gameModeEnabled === true;
@@ -619,7 +621,11 @@ async function loadSettings(): Promise<void> {
     gameModeAction.hidden = gameModeEnabled === true;
     gameModeActive.hidden = gameModeEnabled !== true;
     linuxInputStatus.hidden = linuxInput === undefined;
-    linuxInputStatus.textContent = linuxInput === undefined ? '' : linuxInputLabels[linuxInput];
+    linuxInputStatus.textContent = linuxInput === undefined
+      ? ''
+      : (linuxInput === 'waylandEvdev' && linuxWaylandWindow
+        ? `${linuxInputLabels[linuxInput]}窗口置顶和位置恢复仍受 Wayland 合成器限制。`
+        : linuxInputLabels[linuxInput]);
     if (selectionFallbackReason) {
       showPackStatus(selectionFallbackReason, 'error');
     }

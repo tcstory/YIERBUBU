@@ -22,15 +22,23 @@ mod updater;
 fn main() {
     #[cfg(target_os = "linux")]
     {
+        // Wayland's xdg-shell has no client-side always-on-top or screen positioning
+        // protocol, and GNOME Mutter does not implement wlr-layer-shell. Defaulting
+        // GTK to XWayland when DISPLAY is available enables _NET_WM_STATE_ABOVE
+        // and position restore while PetInput still uses evdev for global input.
+        let wayland_session = pet_input::linux::is_wayland();
+        if linux_presentation::should_use_xwayland_gtk(wayland_session) {
+            std::env::set_var("GDK_BACKEND", "x11");
+        }
         // Virtual GPUs can corrupt paths and controls with Skia's GPU rasterizer.
-        if std::env::var_os("WEBKIT_SKIA_ENABLE_CPU_RENDERING").is_none() {
+        if linux_presentation::should_use_cpu_rendering()
+            && std::env::var_os("WEBKIT_SKIA_ENABLE_CPU_RENDERING").is_none()
+        {
             std::env::set_var("WEBKIT_SKIA_ENABLE_CPU_RENDERING", "1");
         }
         // X11 presents frames through GTK/Cairo. Select this mode before any WebView
         // is created, as changing the compositing policy mid-load can kill WebKit.
-        if !pet_input::linux::is_wayland()
-            && std::env::var_os("WEBKIT_DISABLE_COMPOSITING_MODE").is_none()
-        {
+        if !wayland_session && std::env::var_os("WEBKIT_DISABLE_COMPOSITING_MODE").is_none() {
             std::env::set_var("WEBKIT_DISABLE_COMPOSITING_MODE", "1");
         }
     }

@@ -369,7 +369,7 @@ async function startBearScene(
     pressDepths: depths,
     mouse,
     mouseButtons: { ...emptyMouseButtonDepths },
-    devicesFacePet: false,
+    devicesFacePet: true,
     keyboardLayout: initialLayout,
   };
   let character = syncCharacter();
@@ -515,7 +515,7 @@ async function startBearScene(
       paceMotion = macWindow || settings.preferences.powerSaving !== undefined;
       if (!powerEvent) lowPowerMode = settings.lowPowerMode ?? settings.preferences.powerSaving ?? false;
       inputEnabled = settings.inputEnabled;
-      if (settings.linuxInput !== undefined && settings.linuxInput !== 'wayland') {
+      if (settings.linuxNativeFrames ?? (settings.linuxInput !== undefined && settings.linuxInput !== 'wayland' && settings.linuxInput !== 'waylandEvdev')) {
         const buffer = document.createElement('canvas');
         const drawingContext = buffer.getContext('2d');
         if (drawingContext) {
