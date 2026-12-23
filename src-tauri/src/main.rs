@@ -111,6 +111,8 @@ fn main() {
             desktop::open_pet_settings,
             desktop::open_pet_menu,
             desktop::start_pet_dragging,
+            desktop::enter_rest_reminder_window,
+            desktop::leave_rest_reminder_window,
             updater::check_for_updates,
             updater::get_update_state,
             updater::install_pending_update,

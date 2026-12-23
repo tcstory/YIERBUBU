@@ -1,10 +1,82 @@
 import { scene } from './bearScene';
+import { defaultRestReminder, type RestReminderPreferences } from './desktopApi';
 import { smoothStep } from './drawUtils';
 
 export const restReminderButtonDelayMs = 3_000;
+export const builtInRestButtonDelayMs = 800;
 export const restReminderResponseMs = 60_000;
 export const restReminderSceneOffset = 27;
 export const restReminderTitleFrameMs = 60;
+
+export function normalizeRestPreferences(
+  prefs?: Partial<RestReminderPreferences> | null,
+): Required<RestReminderPreferences> {
+  return {
+    enabled: prefs?.enabled ?? defaultRestReminder.enabled,
+    minutes: Math.max(1, prefs?.minutes ?? defaultRestReminder.minutes),
+    condition: prefs?.condition === 'interval' ? 'interval' : 'noFishing',
+    breakMinutes: Math.max(1, prefs?.breakMinutes ?? defaultRestReminder.breakMinutes),
+    postponeMinutes: Math.max(1, prefs?.postponeMinutes ?? defaultRestReminder.postponeMinutes),
+    idleResetMinutes: Math.max(0, prefs?.idleResetMinutes ?? defaultRestReminder.idleResetMinutes),
+    centerOnRest: prefs?.centerOnRest ?? defaultRestReminder.centerOnRest,
+    restScale: Math.min(220, Math.max(100, prefs?.restScale ?? defaultRestReminder.restScale)),
+    soundEnabled: prefs?.soundEnabled ?? defaultRestReminder.soundEnabled,
+    workHoursEnabled: prefs?.workHoursEnabled ?? defaultRestReminder.workHoursEnabled,
+    workStartMinutes: prefs?.workStartMinutes ?? defaultRestReminder.workStartMinutes,
+    workEndMinutes: prefs?.workEndMinutes ?? defaultRestReminder.workEndMinutes,
+  };
+}
+
+export function isWithinWorkHours(
+  prefs: Pick<Required<RestReminderPreferences>, 'workHoursEnabled' | 'workStartMinutes' | 'workEndMinutes'>,
+  date = new Date(),
+): boolean {
+  if (!prefs.workHoursEnabled) return true;
+  const nowMinutes = date.getHours() * 60 + date.getMinutes();
+  const start = prefs.workStartMinutes;
+  const end = prefs.workEndMinutes;
+  if (start === end) return true;
+  if (start < end) return nowMinutes >= start && nowMinutes < end;
+  return nowMinutes >= start || nowMinutes < end;
+}
+
+export function formatRestDuration(remainingMs: number): string {
+  const totalSeconds = Math.max(0, Math.ceil(remainingMs / 1000));
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+}
+
+export function playRestChime(kind: 'start' | 'end'): void {
+  try {
+    const AudioCtx = window.AudioContext
+      || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const audio = new AudioCtx();
+    const base = audio.currentTime + 0.02;
+    const tones = kind === 'start'
+      ? [{ freq: 523.25, offset: 0, dur: 0.9 }, { freq: 659.25, offset: 0.14, dur: 1.0 }]
+      : [{ freq: 659.25, offset: 0, dur: 0.7 }, { freq: 783.99, offset: 0.14, dur: 1.0 }];
+    for (const tone of tones) {
+      const osc = audio.createOscillator();
+      const gain = audio.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(tone.freq, base + tone.offset);
+      gain.gain.setValueAtTime(0.0001, base + tone.offset);
+      gain.gain.exponentialRampToValueAtTime(0.08, base + tone.offset + 0.03);
+      gain.gain.exponentialRampToValueAtTime(0.0001, base + tone.offset + tone.dur);
+      osc.connect(gain);
+      gain.connect(audio.destination);
+      osc.start(base + tone.offset);
+      osc.stop(base + tone.offset + tone.dur + 0.05);
+    }
+    window.setTimeout(() => {
+      void audio.close().catch(() => {});
+    }, 1500);
+  } catch {
+    // Ignore audio errors in restricted or headless environments.
+  }
+}
 
 const ink = '#4a251f';
 const titleFadeMs = 240;

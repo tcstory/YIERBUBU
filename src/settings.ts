@@ -67,7 +67,18 @@ const linuxInputStatus = document.querySelector<HTMLParagraphElement>('#linux-in
 const restReminderEnabled = document.querySelector<HTMLInputElement>('#rest-reminder-enabled')!;
 const restReminderOptions = document.querySelector<HTMLFieldSetElement>('#rest-reminder-options')!;
 const restReminderMinutes = document.querySelector<HTMLInputElement>('#rest-reminder-minutes')!;
+const restReminderBreakMinutes = document.querySelector<HTMLInputElement>('#rest-reminder-break-minutes')!;
+const restReminderPostponeMinutes = document.querySelector<HTMLInputElement>('#rest-reminder-postpone-minutes')!;
+const restReminderIdleResetMinutes = document.querySelector<HTMLInputElement>('#rest-reminder-idle-reset-minutes')!;
 const restReminderCondition = document.querySelector<HTMLSelectElement>('#rest-reminder-condition')!;
+const restReminderCenter = document.querySelector<HTMLInputElement>('#rest-reminder-center')!;
+const restReminderScaleRow = document.querySelector<HTMLLabelElement>('#rest-reminder-scale-row')!;
+const restReminderScale = document.querySelector<HTMLInputElement>('#rest-reminder-scale')!;
+const restReminderSound = document.querySelector<HTMLInputElement>('#rest-reminder-sound')!;
+const restReminderWorkHours = document.querySelector<HTMLInputElement>('#rest-reminder-work-hours')!;
+const restReminderWorkHoursRow = document.querySelector<HTMLDivElement>('#rest-reminder-work-hours-row')!;
+const restReminderWorkStart = document.querySelector<HTMLInputElement>('#rest-reminder-work-start')!;
+const restReminderWorkEnd = document.querySelector<HTMLInputElement>('#rest-reminder-work-end')!;
 const restReminderRule = document.querySelector<HTMLParagraphElement>('#rest-reminder-rule')!;
 const characterPacksPanel = document.querySelector<HTMLElement>('#character-packs-panel')!;
 const appearanceAccessories = document.querySelector<HTMLDivElement>('#appearance-accessories')!;
@@ -532,17 +543,52 @@ function showAutostartStatus(message: string, tone?: 'error'): void {
   }
 }
 
+function formatMinutesAsTime(totalMinutes: number): string {
+  const clamped = Math.max(0, Math.min(23 * 60 + 59, Math.round(totalMinutes)));
+  const hours = Math.floor(clamped / 60);
+  const minutes = clamped % 60;
+  return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`;
+}
+
+function parseTimeAsMinutes(value: string, fallback: number): number {
+  const match = /^(\d{2}):(\d{2})$/.exec(value);
+  if (!match) return fallback;
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  if (hours > 23 || minutes > 59) return fallback;
+  return hours * 60 + minutes;
+}
+
 function updateRestReminderOptions(): void {
   restReminderOptions.disabled = !restReminderEnabled.checked;
-  restReminderRule.textContent = restReminderCondition.value === 'interval'
+  restReminderScaleRow.hidden = !restReminderCenter.checked;
+  restReminderWorkHoursRow.hidden = !restReminderWorkHours.checked;
+  const baseRule = restReminderCondition.value === 'interval'
     ? '按设定间隔提醒，摸鱼时继续计时。'
     : '转椅摸鱼或偷偷玩手机时，重新计时。';
+  const idleMinutes = Number.isInteger(restReminderIdleResetMinutes.valueAsNumber)
+    ? restReminderIdleResetMinutes.valueAsNumber
+    : defaultRestReminder.idleResetMinutes;
+  const idleNote = idleMinutes > 0
+    ? `连续无操作 ${idleMinutes} 分钟后自动重置计时。`
+    : '不启用空闲自动重置。';
+  restReminderRule.textContent = `${baseRule}${idleNote}`;
 }
 
 function displayRestReminder(preferences: RestReminderPreferences): void {
-  restReminderEnabled.checked = preferences.enabled;
-  restReminderMinutes.value = String(preferences.minutes);
-  restReminderCondition.value = preferences.condition;
+  const resolved = { ...defaultRestReminder, ...preferences };
+  restReminderEnabled.checked = resolved.enabled;
+  restReminderMinutes.value = String(resolved.minutes);
+  restReminderBreakMinutes.value = String(resolved.breakMinutes);
+  restReminderPostponeMinutes.value = String(resolved.postponeMinutes);
+  restReminderIdleResetMinutes.value = String(resolved.idleResetMinutes);
+  restReminderCondition.value = resolved.condition;
+  restReminderCenter.checked = resolved.centerOnRest;
+  restReminderScale.value = String(resolved.restScale);
+  restReminderSound.checked = resolved.soundEnabled;
+  restReminderWorkHours.checked = resolved.workHoursEnabled;
+  restReminderWorkStart.value = formatMinutesAsTime(resolved.workStartMinutes);
+  restReminderWorkEnd.value = formatMinutesAsTime(resolved.workEndMinutes);
   updateRestReminderOptions();
 }
 
@@ -562,6 +608,7 @@ function displayPreferences(preferences: PetPreferences, overFullscreen?: boolea
       input === autostartInput
       || input === autostartGameModeInput
       || input === restReminderEnabled
+      || input.closest('#rest-reminder-options')
       || input.closest('#ai-settings')
       || input.closest('#appearance-accessories')
     ) {
@@ -577,7 +624,7 @@ function displayPreferences(preferences: PetPreferences, overFullscreen?: boolea
   savedLegacyHeadphones = preferences.headphones === true;
   savedAccessories = { ...(preferences.accessories ?? {}) };
   renderAppearanceAccessories();
-  savedRestReminder = preferences.restReminder ?? defaultRestReminder;
+  savedRestReminder = { ...defaultRestReminder, ...(preferences.restReminder ?? {}) };
   displayRestReminder(savedRestReminder);
 }
 
@@ -810,17 +857,42 @@ switchBuiltinAction.addEventListener('click', () => {
 
 form.addEventListener('submit', (event) => event.preventDefault());
 form.addEventListener('change', (event) => {
-  if (event.target === restReminderEnabled || event.target === restReminderMinutes || event.target === restReminderCondition) {
-    if (event.target === restReminderMinutes && !restReminderMinutes.reportValidity()) {
-      restReminderMinutes.value = String(savedRestReminder.minutes);
-      return;
+  if (
+    event.target === restReminderEnabled
+    || (event.target instanceof Element && event.target.closest('#rest-reminder-options'))
+  ) {
+    const numericFields = [
+      { input: restReminderMinutes, fallback: savedRestReminder.minutes },
+      { input: restReminderBreakMinutes, fallback: savedRestReminder.breakMinutes },
+      { input: restReminderPostponeMinutes, fallback: savedRestReminder.postponeMinutes },
+      { input: restReminderIdleResetMinutes, fallback: savedRestReminder.idleResetMinutes },
+      { input: restReminderScale, fallback: savedRestReminder.restScale },
+    ];
+    for (const { input, fallback } of numericFields) {
+      if (event.target === input && !input.reportValidity()) {
+        input.value = String(fallback);
+        return;
+      }
     }
     updateRestReminderOptions();
     const revision = ++restReminderRevision;
-    const value: RestReminderPreferences = {
+    const value: Required<RestReminderPreferences> = {
       enabled: restReminderEnabled.checked,
       minutes: Number.isInteger(restReminderMinutes.valueAsNumber) ? restReminderMinutes.valueAsNumber : savedRestReminder.minutes,
       condition: restReminderCondition.value === 'interval' ? 'interval' : 'noFishing',
+      breakMinutes: Number.isInteger(restReminderBreakMinutes.valueAsNumber)
+        ? restReminderBreakMinutes.valueAsNumber : savedRestReminder.breakMinutes,
+      postponeMinutes: Number.isInteger(restReminderPostponeMinutes.valueAsNumber)
+        ? restReminderPostponeMinutes.valueAsNumber : savedRestReminder.postponeMinutes,
+      idleResetMinutes: Number.isInteger(restReminderIdleResetMinutes.valueAsNumber)
+        ? restReminderIdleResetMinutes.valueAsNumber : savedRestReminder.idleResetMinutes,
+      centerOnRest: restReminderCenter.checked,
+      restScale: Number.isInteger(restReminderScale.valueAsNumber)
+        ? restReminderScale.valueAsNumber : savedRestReminder.restScale,
+      soundEnabled: restReminderSound.checked,
+      workHoursEnabled: restReminderWorkHours.checked,
+      workStartMinutes: parseTimeAsMinutes(restReminderWorkStart.value, savedRestReminder.workStartMinutes),
+      workEndMinutes: parseTimeAsMinutes(restReminderWorkEnd.value, savedRestReminder.workEndMinutes),
     };
     saving = saving.then(async () => {
       if (await savePreference({ kind: 'restReminder', value })) savedRestReminder = value;

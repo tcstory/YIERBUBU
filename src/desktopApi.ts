@@ -14,12 +14,30 @@ export interface RestReminderPreferences {
   enabled: boolean;
   minutes: number;
   condition: 'noFishing' | 'interval';
+  breakMinutes?: number;
+  postponeMinutes?: number;
+  idleResetMinutes?: number;
+  centerOnRest?: boolean;
+  restScale?: number;
+  soundEnabled?: boolean;
+  workHoursEnabled?: boolean;
+  workStartMinutes?: number;
+  workEndMinutes?: number;
 }
 
-export const defaultRestReminder: Readonly<RestReminderPreferences> = {
+export const defaultRestReminder: Readonly<Required<RestReminderPreferences>> = {
   enabled: false,
   minutes: 30,
   condition: 'noFishing',
+  breakMinutes: 5,
+  postponeMinutes: 3,
+  idleResetMinutes: 5,
+  centerOnRest: true,
+  restScale: 160,
+  soundEnabled: true,
+  workHoursEnabled: false,
+  workStartMinutes: 9 * 60,
+  workEndMinutes: 19 * 60,
 };
 
 export interface PetPreferences {

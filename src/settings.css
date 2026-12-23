@@ -227,9 +227,13 @@ h2 {
   gap: 6px;
 }
 
-.switch-row #rest-reminder-minutes {
+.switch-row #rest-reminder-minutes,
+.switch-row #rest-reminder-break-minutes,
+.switch-row #rest-reminder-postpone-minutes,
+.switch-row #rest-reminder-idle-reset-minutes,
+.switch-row #rest-reminder-scale {
   box-sizing: border-box;
-  width: 76px;
+  width: 72px;
   height: auto;
   margin: 0;
   padding: 4px 8px;
@@ -238,6 +242,25 @@ h2 {
   background: #f3e8e0;
   color: inherit;
   font: inherit;
+}
+
+.rest-reminder-work-times {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.rest-reminder-work-times input[type="time"] {
+  box-sizing: border-box;
+  width: 84px;
+  margin: 0;
+  padding: 3px 5px;
+  border: 1px solid #e3d4cd;
+  border-radius: 7px;
+  background: #f3e8e0;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
 }
 
 #power-saving-hint,

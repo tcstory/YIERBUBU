@@ -227,6 +227,45 @@ h1 {
   touch-action: manipulation;
 }
 
+#rest-reminder-controls {
+  position: absolute;
+  left: 50%;
+  bottom: 4%;
+  transform: translateX(-50%);
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  border: 2px solid #4a251f;
+  border-radius: 999px;
+  background: rgba(255, 253, 246, 0.96);
+  box-shadow: 0 3px 0 rgba(154, 96, 44, 0.3);
+  color: #4a251f;
+  font: 700 13px/1.2 system-ui, "Microsoft YaHei", sans-serif;
+  white-space: nowrap;
+}
+
+#rest-reminder-controls[hidden] {
+  display: none;
+}
+
+#rest-reminder-controls button {
+  padding: 4px 10px;
+  border: 1.5px solid #4a251f;
+  border-radius: 999px;
+  background: #fff3d7;
+  color: #4a251f;
+  font: 700 12px/1.2 system-ui, "Microsoft YaHei", sans-serif;
+  cursor: pointer;
+}
+
+#rest-reminder-controls button:hover,
+#rest-reminder-controls button:focus-visible {
+  background: #f7e4bd;
+  outline: none;
+}
+
 .key-projection-origin {
   position: absolute;
   --keycap-scale: 1.8;

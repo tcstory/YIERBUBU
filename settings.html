@@ -142,12 +142,51 @@
                 </span>
               </label>
               <label class="switch-row">
+                每次休息
+                <span class="rest-reminder-minutes">
+                  <input type="number" id="rest-reminder-break-minutes" min="1" max="120" step="1" value="5" required aria-label="每次休息时长（分钟）">
+                  分钟
+                </span>
+              </label>
+              <label class="switch-row">
+                推迟时长
+                <span class="rest-reminder-minutes">
+                  <input type="number" id="rest-reminder-postpone-minutes" min="1" max="120" step="1" value="3" required aria-label="推迟时长（分钟）">
+                  分钟
+                </span>
+              </label>
+              <label class="switch-row">
+                空闲重置
+                <span class="rest-reminder-minutes">
+                  <input type="number" id="rest-reminder-idle-reset-minutes" min="0" max="120" step="1" value="5" required aria-label="空闲重置时长（分钟，0 为关闭）">
+                  分钟
+                </span>
+              </label>
+              <label class="switch-row">
                 触发条件
                 <select id="rest-reminder-condition" aria-describedby="rest-reminder-rule">
                   <option value="noFishing">未触发摸鱼动作</option>
                   <option value="interval">到时间就提醒</option>
                 </select>
               </label>
+              <label class="switch-row">休息时移动到屏幕中间并放大<input type="checkbox" id="rest-reminder-center" checked></label>
+              <label class="switch-row" id="rest-reminder-scale-row">
+                休息放大倍率
+                <span class="rest-reminder-minutes">
+                  <input type="number" id="rest-reminder-scale" min="100" max="220" step="10" value="160" required aria-label="休息放大倍率（百分比）">
+                  %
+                </span>
+              </label>
+              <label class="switch-row">休息开始/结束提示音<input type="checkbox" id="rest-reminder-sound" checked></label>
+              <label class="switch-row">仅在工作时段提醒<input type="checkbox" id="rest-reminder-work-hours"></label>
+              <div class="switch-row" id="rest-reminder-work-hours-row" hidden>
+                <span>工作时段</span>
+                <span class="rest-reminder-work-times">
+                  <input type="time" id="rest-reminder-work-start" value="09:00" aria-label="工作时段开始">
+                  <span>–</span>
+                  <input type="time" id="rest-reminder-work-end" value="19:00" aria-label="工作时段结束">
+                </span>
+              </div>
             </fieldset>
             <p id="rest-reminder-rule">转椅摸鱼或偷偷玩手机时，重新计时。</p>
           </section>

@@ -33,6 +33,7 @@ use crate::character_packs::{
 use crate::pet_input::macos::{self, InputStatus};
 
 const SCALE_RANGE: std::ops::RangeInclusive<u16> = 25..=150;
+const REST_SCALE_RANGE: std::ops::RangeInclusive<u16> = 100..=220;
 const OPACITY_RANGE: std::ops::RangeInclusive<u16> = 10..=100;
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 const PASS_THROUGH_POLL_INTERVAL: Duration = Duration::from_millis(50);
@@ -113,6 +114,52 @@ pub struct RestReminder {
     enabled: bool,
     minutes: u16,
     condition: RestReminderCondition,
+    #[serde(default = "default_break_minutes")]
+    break_minutes: u16,
+    #[serde(default = "default_postpone_minutes")]
+    postpone_minutes: u16,
+    #[serde(default = "default_idle_reset_minutes")]
+    idle_reset_minutes: u16,
+    #[serde(default = "default_true")]
+    center_on_rest: bool,
+    #[serde(default = "default_rest_scale")]
+    rest_scale: u16,
+    #[serde(default = "default_true")]
+    sound_enabled: bool,
+    #[serde(default)]
+    work_hours_enabled: bool,
+    #[serde(default = "default_work_start_minutes")]
+    work_start_minutes: u16,
+    #[serde(default = "default_work_end_minutes")]
+    work_end_minutes: u16,
+}
+
+fn default_break_minutes() -> u16 {
+    5
+}
+
+fn default_postpone_minutes() -> u16 {
+    3
+}
+
+fn default_idle_reset_minutes() -> u16 {
+    5
+}
+
+fn default_rest_scale() -> u16 {
+    160
+}
+
+fn default_work_start_minutes() -> u16 {
+    9 * 60
+}
+
+fn default_work_end_minutes() -> u16 {
+    19 * 60
+}
+
+fn default_true() -> bool {
+    true
 }
 
 impl Default for RestReminder {
@@ -121,6 +168,15 @@ impl Default for RestReminder {
             enabled: false,
             minutes: 30,
             condition: RestReminderCondition::NoFishing,
+            break_minutes: default_break_minutes(),
+            postpone_minutes: default_postpone_minutes(),
+            idle_reset_minutes: default_idle_reset_minutes(),
+            center_on_rest: true,
+            rest_scale: default_rest_scale(),
+            sound_enabled: true,
+            work_hours_enabled: false,
+            work_start_minutes: default_work_start_minutes(),
+            work_end_minutes: default_work_end_minutes(),
         }
     }
 }
@@ -410,6 +466,21 @@ impl SettingsFile {
         if saved.preferences.rest_reminder.minutes == 0 {
             saved.preferences.rest_reminder.minutes = RestReminder::default().minutes;
         }
+        if saved.preferences.rest_reminder.break_minutes == 0 {
+            saved.preferences.rest_reminder.break_minutes = default_break_minutes();
+        }
+        if saved.preferences.rest_reminder.postpone_minutes == 0 {
+            saved.preferences.rest_reminder.postpone_minutes = default_postpone_minutes();
+        }
+        if !REST_SCALE_RANGE.contains(&saved.preferences.rest_reminder.rest_scale) {
+            saved.preferences.rest_reminder.rest_scale = default_rest_scale();
+        }
+        if saved.preferences.rest_reminder.work_start_minutes >= 24 * 60 {
+            saved.preferences.rest_reminder.work_start_minutes = default_work_start_minutes();
+        }
+        if saved.preferences.rest_reminder.work_end_minutes > 24 * 60 {
+            saved.preferences.rest_reminder.work_end_minutes = default_work_end_minutes();
+        }
         Self {
             path,
             saved,
@@ -459,6 +530,11 @@ impl PetMenuAnchor {
     }
 }
 
+#[derive(Clone, Copy)]
+struct RestWindowSession {
+    saved_position: Option<Position>,
+}
+
 pub struct Desktop {
     file: Mutex<SettingsFile>,
     pack_store: CharacterPackStore,
@@ -468,6 +544,8 @@ pub struct Desktop {
     selection_fallback_reason: Mutex<Option<String>>,
     exit_notify: std::sync::Arc<tokio::sync::Notify>,
     base_size: LogicalSize<f64>,
+    rest_window: Mutex<Option<RestWindowSession>>,
+    suppress_position_save_until: Mutex<Option<std::time::Instant>>,
     settings_window: Mutex<()>,
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     visible: AtomicBool,
@@ -823,7 +901,9 @@ pub fn set_pet_preference(
             if scale == desktop.file.lock().unwrap().saved.preferences.scale {
                 return Ok(());
             }
-            resize_window(&window, desktop.size(scale)).map_err(|error| error.to_string())?;
+            if desktop.rest_window.lock().unwrap().is_none() {
+                resize_window(&window, desktop.size(scale)).map_err(|error| error.to_string())?;
+            }
         }
         PreferenceChange::AlwaysOnTop(value) => {
             window
@@ -894,6 +974,18 @@ pub fn set_pet_preference(
         PreferenceChange::RestReminder(value) => {
             if value.minutes == 0 {
                 return Err("提醒间隔至少为 1 分钟".into());
+            }
+            if value.break_minutes == 0 {
+                return Err("休息时长至少为 1 分钟".into());
+            }
+            if value.postpone_minutes == 0 {
+                return Err("推迟时长至少为 1 分钟".into());
+            }
+            if !REST_SCALE_RANGE.contains(&value.rest_scale) {
+                return Err("休息放大比例需在 100% 到 220% 之间".into());
+            }
+            if value.work_start_minutes >= 24 * 60 || value.work_end_minutes > 24 * 60 {
+                return Err("工作时段配置无效".into());
             }
             let previous = file.saved.preferences.rest_reminder;
             if value == previous {
@@ -1346,10 +1438,11 @@ pub fn set_character_selection(
 }
 
 #[tauri::command]
-pub fn start_pet_dragging(window: WebviewWindow) -> Result<(), String> {
+pub fn start_pet_dragging(window: WebviewWindow, desktop: State<'_, Desktop>) -> Result<(), String> {
     if window.label() != "main" {
         return Ok(());
     }
+    *desktop.suppress_position_save_until.lock().unwrap() = None;
     #[cfg(windows)]
     {
         use windows::Win32::{
@@ -1538,6 +1631,8 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         selection_fallback_reason: Mutex::new(resolution.fallback_reason),
         exit_notify: std::sync::Arc::new(tokio::sync::Notify::new()),
         base_size: LogicalSize::new(config.width, config.height),
+        rest_window: Mutex::new(None),
+        suppress_position_save_until: Mutex::new(None),
         settings_window: Mutex::new(()),
         #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
         visible: AtomicBool::new(true),
@@ -1876,10 +1971,189 @@ fn bottom_right(monitor: &Monitor, size: LogicalSize<f64>) -> PhysicalPosition<i
     )
 }
 
+fn clamped_rest_scale(
+    requested: u16,
+    saved_scale: u16,
+    base_size: LogicalSize<f64>,
+    area_width_logical: f64,
+    area_height_logical: f64,
+) -> u16 {
+    let target = requested
+        .clamp(*REST_SCALE_RANGE.start(), *REST_SCALE_RANGE.end())
+        .max(saved_scale);
+    let max_by_width = (area_width_logical * 0.72 / base_size.width) * 100.0;
+    let padded_height = base_size.height * (1.0 + SCENE_TOP / STAGE_HEIGHT);
+    let max_by_height = (area_height_logical * 0.72 / padded_height) * 100.0;
+    let screen_cap = max_by_width.min(max_by_height).floor().max(25.0) as u16;
+    target.min(screen_cap).max(saved_scale.min(screen_cap))
+}
+
+fn center_in_work_area_pixels(
+    area_x: i32,
+    area_y: i32,
+    area_width: i32,
+    area_height: i32,
+    win_width: i32,
+    win_height: i32,
+) -> PhysicalPosition<i32> {
+    let x = area_x + (area_width - win_width) / 2;
+    // Shift slightly downward by half of top padding so the visible stage centers vertically.
+    let y = area_y + (area_height - win_height + top_pixels(win_height)) / 2;
+    PhysicalPosition::new(
+        x.clamp(area_x, area_x + (area_width - win_width).max(0)),
+        y.clamp(area_y, area_y + (area_height - win_height).max(0)),
+    )
+}
+
+#[tauri::command]
+pub fn enter_rest_reminder_window(
+    window: WebviewWindow,
+    desktop: State<'_, Desktop>,
+    rest_scale: Option<u16>,
+) -> Result<(), String> {
+    if window.label() != "main" {
+        return Ok(());
+    }
+    let (saved_scale, configured_scale, always_on_top, saved_pos) = {
+        let file = desktop.file.lock().unwrap();
+        (
+            file.saved.preferences.scale,
+            file.saved.preferences.rest_reminder.rest_scale,
+            file.saved.preferences.always_on_top,
+            file.saved.position,
+        )
+    };
+    {
+        let mut session = desktop.rest_window.lock().unwrap();
+        if session.is_none() {
+            let current_pos = saved_pos.or_else(|| {
+                let pos = window.outer_position().ok()?;
+                let size = window.inner_size().ok()?;
+                Some(Position {
+                    x: pos.x,
+                    y: pos.y.saturating_add(top_pixels(size.height as i32)),
+                    #[cfg(target_os = "macos")]
+                    scale: window.scale_factor().ok(),
+                })
+            });
+            *session = Some(RestWindowSession {
+                saved_position: current_pos,
+            });
+        }
+    }
+    *desktop.suppress_position_save_until.lock().unwrap() = None;
+
+    let monitor = window
+        .current_monitor()
+        .map_err(|e| e.to_string())?
+        .or(window.primary_monitor().map_err(|e| e.to_string())?);
+    let Some(monitor) = monitor else {
+        return Ok(());
+    };
+    let area = monitor.work_area();
+    let scale_factor = monitor.scale_factor();
+    let area_logical = area.size.to_logical::<f64>(scale_factor);
+    let effective_scale = clamped_rest_scale(
+        rest_scale.unwrap_or(configured_scale),
+        saved_scale,
+        desktop.base_size,
+        area_logical.width,
+        area_logical.height,
+    );
+    let logical_size = desktop.size(effective_scale);
+    resize_window(&window, logical_size).map_err(|e| e.to_string())?;
+    let physical_size = logical_size.to_physical::<i32>(scale_factor);
+    let center = center_in_work_area_pixels(
+        area.position.x,
+        area.position.y,
+        area.size.width as i32,
+        area.size.height as i32,
+        physical_size.width,
+        physical_size.height,
+    );
+    #[cfg(target_os = "macos")]
+    let target = center.to_logical::<f64>(scale_factor);
+    #[cfg(not(target_os = "macos"))]
+    let target = center;
+    window.set_position(target).map_err(|e| e.to_string())?;
+
+    if always_on_top {
+        let _ = window.set_always_on_top(true);
+    }
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    {
+        let _ = window.set_ignore_cursor_events(false);
+    }
+    Ok(())
+}
+
+fn restore_rest_window_if_active(window: &WebviewWindow, desktop: &Desktop) {
+    let Some(session) = desktop.rest_window.lock().unwrap().take() else {
+        return;
+    };
+    *desktop.suppress_position_save_until.lock().unwrap() =
+        Some(std::time::Instant::now() + Duration::from_millis(600));
+    let (saved_scale, always_on_top) = {
+        let file = desktop.file.lock().unwrap();
+        (
+            file.saved.preferences.scale,
+            file.saved.preferences.always_on_top,
+        )
+    };
+    let size = desktop.size(saved_scale);
+    let _ = resize_window(window, size);
+    #[cfg(target_os = "macos")]
+    let _ = restore_macos_position(window, session.saved_position, size);
+    #[cfg(not(target_os = "macos"))]
+    {
+        let result = match session
+            .saved_position
+            .and_then(|p| reachable_position(window, p, size))
+        {
+            Some(at) => window.set_position(at),
+            None => reset_position(window, size),
+        };
+        if let Err(error) = result {
+            eprintln!("failed to restore pet position after rest reminder: {error}");
+        }
+    }
+    if always_on_top {
+        let _ = window.set_always_on_top(true);
+    }
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    {
+        let click_through = desktop.click_through.load(Ordering::Relaxed);
+        let _ = window.set_ignore_cursor_events(click_through);
+    }
+}
+
+#[tauri::command]
+pub fn leave_rest_reminder_window(
+    window: WebviewWindow,
+    desktop: State<'_, Desktop>,
+) -> Result<(), String> {
+    if window.label() != "main" {
+        return Ok(());
+    }
+    restore_rest_window_if_active(&window, &desktop);
+    Ok(())
+}
+
 pub fn remember_position(app: &AppHandle, at: PhysicalPosition<i32>) {
     let Some(desktop) = app.try_state::<Desktop>() else {
         return;
     };
+    if desktop.rest_window.lock().unwrap().is_some() {
+        return;
+    }
+    if desktop
+        .suppress_position_save_until
+        .lock()
+        .unwrap()
+        .is_some_and(|until| std::time::Instant::now() < until)
+    {
+        return;
+    }
     let Some(size) = app
         .get_webview_window("main")
         .and_then(|w| w.inner_size().ok())
@@ -2257,6 +2531,7 @@ fn set_visible(window: &WebviewWindow, desktop: &Desktop, visible: bool) -> taur
             let _ = window.emit("pet-activate-selection", request);
         }
     } else {
+        restore_rest_window_if_active(window, desktop);
         #[cfg(windows)]
         windows_topmost::cancel_pending_recheck(desktop);
         #[cfg(any(windows, target_os = "macos"))]
@@ -3654,6 +3929,7 @@ mod tests {
             enabled: true,
             minutes: 45,
             condition: RestReminderCondition::Interval,
+            ..RestReminder::default()
         };
         let saved = SavedSettings {
             preferences: Preferences {
@@ -4388,5 +4664,34 @@ mod tests {
         assert!(restarted_store.load_pack_data("example.zero.omitted").is_ok());
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn rest_window_centers_and_caps_scale_inside_work_area() {
+        let base = LogicalSize::new(336.0, 280.0);
+        // 1920x1080 logical screen fits 160% cleanly.
+        assert_eq!(clamped_rest_scale(160, 100, base, 1920.0, 1080.0), 160);
+        // Tiny screen caps 220% down so window stays inside 72% of work area.
+        assert_eq!(clamped_rest_scale(220, 100, base, 800.0, 600.0), 140);
+        // Centering accounts for top transparent scene padding.
+        let pos = center_in_work_area_pixels(0, 32, 1920, 1048, 538, 493);
+        assert_eq!(pos.x, (1920 - 538) / 2);
+        assert!(pos.y > 32 && pos.y < 1048);
+    }
+
+    #[test]
+    fn legacy_rest_reminder_deserializes_with_break_defaults() {
+        let decoded: RestReminder =
+            serde_json::from_str(r#"{"enabled":true,"minutes":25,"condition":"interval"}"#).unwrap();
+        assert!(decoded.enabled);
+        assert_eq!(decoded.minutes, 25);
+        assert_eq!(decoded.condition, RestReminderCondition::Interval);
+        assert_eq!(decoded.break_minutes, 5);
+        assert_eq!(decoded.postpone_minutes, 3);
+        assert_eq!(decoded.idle_reset_minutes, 5);
+        assert!(decoded.center_on_rest);
+        assert_eq!(decoded.rest_scale, 160);
+        assert!(decoded.sound_enabled);
+        assert!(!decoded.work_hours_enabled);
     }
 }
