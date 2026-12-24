@@ -80,6 +80,7 @@ const restReminderWorkHoursRow = document.querySelector<HTMLDivElement>('#rest-r
 const restReminderWorkStart = document.querySelector<HTMLInputElement>('#rest-reminder-work-start')!;
 const restReminderWorkEnd = document.querySelector<HTMLInputElement>('#rest-reminder-work-end')!;
 const restReminderRule = document.querySelector<HTMLParagraphElement>('#rest-reminder-rule')!;
+const restReminderLiveStatus = document.querySelector<HTMLParagraphElement>('#rest-reminder-live-status')!;
 const characterPacksPanel = document.querySelector<HTMLElement>('#character-packs-panel')!;
 const appearanceAccessories = document.querySelector<HTMLDivElement>('#appearance-accessories')!;
 const importPackAction = document.querySelector<HTMLButtonElement>('#import-pack-action')!;
@@ -564,8 +565,8 @@ function updateRestReminderOptions(): void {
   restReminderScaleRow.hidden = !restReminderCenter.checked;
   restReminderWorkHoursRow.hidden = !restReminderWorkHours.checked;
   const baseRule = restReminderCondition.value === 'interval'
-    ? '按设定间隔提醒，摸鱼时继续计时。'
-    : '转椅摸鱼或偷偷玩手机时，重新计时。';
+    ? '按固定间隔倒计时，日常看屏幕停顿不会重置；'
+    : '转椅摸鱼或偷偷玩手机（约 2 分钟无操作）时会重新计时；';
   const idleMinutes = Number.isInteger(restReminderIdleResetMinutes.valueAsNumber)
     ? restReminderIdleResetMinutes.valueAsNumber
     : defaultRestReminder.idleResetMinutes;
@@ -573,6 +574,16 @@ function updateRestReminderOptions(): void {
     ? `连续无操作 ${idleMinutes} 分钟后自动重置计时。`
     : '不启用空闲自动重置。';
   restReminderRule.textContent = `${baseRule}${idleNote}`;
+}
+
+function displayRestLiveStatus(label: unknown): void {
+  if (typeof label !== 'string' || !label) {
+    restReminderLiveStatus.hidden = true;
+    restReminderLiveStatus.textContent = '';
+    return;
+  }
+  restReminderLiveStatus.textContent = `当前状态：${label}`;
+  restReminderLiveStatus.hidden = false;
 }
 
 function displayRestReminder(preferences: RestReminderPreferences): void {
@@ -677,6 +688,7 @@ async function loadSettings(): Promise<void> {
       showPackStatus(selectionFallbackReason, 'error');
     }
     await refreshInstalledPacks();
+    void tauri.core.invoke<string>('get_rest_status').then(displayRestLiveStatus).catch(() => {});
     fields.disabled = false;
     void loadAiSettings();
   } catch (error) {
@@ -917,6 +929,9 @@ form.addEventListener('change', (event) => {
   });
 });
 
+void tauri?.window.getCurrentWindow().listen<string>('pet-rest-status', ({ payload }) => {
+  displayRestLiveStatus(payload);
+});
 void tauri?.window.getCurrentWindow().listen<PetPreferences>('pet-preferences', ({ payload }) => {
   savedLegacyHeadphones = payload.headphones === true;
   savedAccessories = { ...(payload.accessories ?? {}) };

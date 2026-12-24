@@ -47,6 +47,41 @@ export function formatRestDuration(remainingMs: number): string {
   return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
 }
 
+export function formatRestStatusSummary(options: {
+  enabled: boolean;
+  restingRemainingMs: number | null;
+  pendingIdleReset: boolean;
+  withinWorkHours: boolean;
+  nextBreakInMs: number | null;
+  nowEpochMs?: number;
+}): string {
+  if (options.restingRemainingMs !== null) {
+    return `休息中：剩余 ${formatRestDuration(options.restingRemainingMs)}`;
+  }
+  if (!options.enabled) {
+    return '休息提醒：未开启';
+  }
+  if (options.pendingIdleReset) {
+    return '休息提醒：空闲已重置，操作后开始计时';
+  }
+  if (!options.withinWorkHours) {
+    return '休息提醒：非工作时段暂停';
+  }
+  if (options.nextBreakInMs === null || !Number.isFinite(options.nextBreakInMs)) {
+    return '休息提醒：准备中';
+  }
+  const remainingMs = Math.max(0, options.nextBreakInMs);
+  const target = new Date((options.nowEpochMs ?? Date.now()) + remainingMs);
+  const hh = String(target.getHours()).padStart(2, '0');
+  const mm = String(target.getMinutes()).padStart(2, '0');
+  if (remainingMs < 60_000) {
+    const secs = Math.max(1, Math.ceil(remainingMs / 1000));
+    return `下次休息：${secs} 秒后（${hh}:${mm}）`;
+  }
+  const mins = Math.max(1, Math.ceil(remainingMs / 60_000));
+  return `下次休息：约 ${mins} 分钟后（${hh}:${mm}）`;
+}
+
 export function playRestChime(kind: 'start' | 'end'): void {
   try {
     const AudioCtx = window.AudioContext

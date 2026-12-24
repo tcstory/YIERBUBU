@@ -53,7 +53,7 @@ import {
   type PetPreferences, type PetSettings, type RestReminderPreferences, type ValidatedPackPayload,
 } from './desktopApi';
 import {
-  drawRestReminderButton, drawRestReminderTitle, formatRestDuration,
+  drawRestReminderButton, drawRestReminderTitle, formatRestDuration, formatRestStatusSummary,
   isWithinWorkHours, normalizeRestPreferences, playRestChime, positionRestReminderButton,
   restReminderButtonDelayMs, restReminderResponseMs, restReminderSceneOffset, restReminderTitleFrameMs,
 } from './restReminder';
@@ -93,6 +93,7 @@ const fishingEntryOffsetMs = 62;
 const passThroughHoverOpacity = 50;
 const passThroughHoverRecheckMs = 100;
 const restReminderAnnouncement = '休息时间到';
+const baseCanvasTitle = '按住头顶揉一揉，按住左脸颊捏一捏，拖动身体或键盘移动桌宠，右键打开桌宠菜单';
 
 type PetAction =
   | { kind: 'key' | 'backgroundKey'; code: string; down: boolean }
@@ -554,11 +555,12 @@ async function startBearScene(
       console.error('读取桌宠设置失败', error);
     }
     canvas.tabIndex = 0;
-    canvas.title = '按住头顶揉一揉，按住左脸颊捏一捏，拖动身体或键盘移动桌宠，右键打开桌宠菜单';
+    canvas.title = baseCanvasTitle;
     canvas.addEventListener('contextmenu', (event) => {
       event.preventDefault();
       resetMouseButtons();
       clearMouseClickEffects(80);
+      syncRestStatus();
       void core.invoke('open_pet_menu', {
         x: event.clientX,
         y: event.clientY,
@@ -652,7 +654,37 @@ async function startBearScene(
   let restCountdownTimer: number | undefined;
   let restWindowCentered = false;
   let pendingIdleReset = false;
+  let manualRestRequested = false;
   let snoozeCount = 0;
+  let lastRestStatusLabel = '';
+  let lastRestCanTriggerNow: boolean | null = null;
+
+  function syncRestStatus(now = performance.now()): void {
+    const restingEndsAt = restReminder?.phase === 'rubbing' || restReminder?.phase === 'resting'
+      ? restReminder.endsAt
+      : restReminder?.phase === 'closing' && restReminder.startBreak
+        ? (restReminder.endsAt ?? (now + restPreferences.breakMinutes * 60_000))
+        : null;
+    const label = formatRestStatusSummary({
+      enabled: restPreferences.enabled,
+      restingRemainingMs: restingEndsAt !== null ? restingEndsAt - now : null,
+      pendingIdleReset,
+      withinWorkHours: isWithinWorkHours(restPreferences),
+      nextBreakInMs: Number.isFinite(restDueAt) ? restDueAt - now : null,
+    });
+    const canRestNow = restReminder === null && exitStartedAt === null && !pendingExit;
+    if (tauri) {
+      canvas.title = restPreferences.enabled || restingEndsAt !== null
+        ? `${baseCanvasTitle}\n${label}`
+        : baseCanvasTitle;
+    }
+    if (label === lastRestStatusLabel && canRestNow === lastRestCanTriggerNow) return;
+    lastRestStatusLabel = label;
+    lastRestCanTriggerNow = canRestNow;
+    if (tauri && exitStartedAt === null && !pendingExit) {
+      void tauri.core.invoke('set_rest_status', { label, canRestNow }).catch(() => {});
+    }
+  }
 
   function enterRestWindow(): void {
     if (!tauri || restWindowCentered || !restPreferences.centerOnRest) return;
@@ -690,6 +722,7 @@ async function startBearScene(
         return;
       }
       syncRestControls(current);
+      syncRestStatus(current);
     }, 1000);
   }
 
@@ -745,11 +778,13 @@ async function startBearScene(
     pendingIdleReset = false;
     restDueAt = restPreferences.enabled ? now + (delayMs ?? restPreferences.minutes * 60_000) : Infinity;
     armRestTimer(restDueAt);
+    syncRestStatus(now);
   }
 
   function finishRestReminder(now: number, delayMs?: number): void {
     if (!restReminder) return;
     restReminder = null;
+    manualRestRequested = false;
     stopRestCountdown();
     syncRestControls(now);
     leaveRestWindow();
@@ -905,16 +940,18 @@ async function startBearScene(
     if (now < restDueAt || characterSwitch || selectedCharacter !== character || idleExit
       || interactionMode() !== 'normal' || headphones.isTransitioning() || pendingExit
       || headRubGesture || cheekPinchGesture || pendingKeyTap) return false;
-    if (!isWithinWorkHours(restPreferences)) {
+    if (!manualRestRequested && !isWithinWorkHours(restPreferences)) {
       restDueAt = now + 60_000;
       armRestTimer(restDueAt);
+      syncRestStatus(now);
       return false;
     }
     const idleResetMs = restPreferences.idleResetMinutes * 60_000;
-    if (idleResetMs > 0 && now - lastActivityAt >= idleResetMs) {
+    if (!manualRestRequested && idleResetMs > 0 && now - lastActivityAt >= idleResetMs) {
       restDueAt = Infinity;
       pendingIdleReset = true;
       clearRestTimer();
+      syncRestStatus(now);
       return false;
     }
     if (activeIdle) {
@@ -926,12 +963,14 @@ async function startBearScene(
       updateSceneLabel();
     } else {
       restDueAt = Infinity;
+      manualRestRequested = false;
       enterRestWindow();
       if (restPreferences.soundEnabled) playRestChime('start');
       const endsAt = now + restPreferences.breakMinutes * 60_000;
       const introEndsAt = Math.min(endsAt, now + restIntroDurationMs);
       restReminder = { phase: 'rubbing', introEndsAt, endsAt };
       syncRestControls(now);
+      syncRestStatus(now);
       stopCheekPinch(true);
       clearInput(true, true);
       startIdle('cheekRub', now, true);
@@ -974,6 +1013,7 @@ async function startBearScene(
       }
     } else {
       syncRestControls(now);
+      syncRestStatus(now);
     }
   }
 
@@ -3058,6 +3098,16 @@ async function startBearScene(
       }
       if (payload.version === activation.version) triggerInteraction(payload.actionId);
     });
+    void petWindow.listen('pet-rest-now', () => {
+      if (exitStartedAt !== null || pendingExit || restReminder !== null) return;
+      const now = performance.now();
+      windowVisible = true;
+      pendingIdleReset = false;
+      manualRestRequested = true;
+      restDueAt = now;
+      armRestTimer(now);
+      render();
+    });
     void petWindow.listen('pet-exit', () => {
       if (exitStartedAt !== null || pendingExit) return;
       activation.beginExit();
@@ -3186,6 +3236,11 @@ async function startBearScene(
   new ResizeObserver(resizeCanvas).observe(canvas);
   window.addEventListener('resize', resizeCanvas);
   restartRestTimer(performance.now());
+  if (tauri) {
+    window.setInterval(() => {
+      if (exitStartedAt === null && !pendingExit) syncRestStatus();
+    }, 15_000);
+  }
   updateSceneLabel();
   resizeCanvas();
   if (entranceStartedAt !== null || headphones.isTransitioning()) scheduleMotion();

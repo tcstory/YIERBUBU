@@ -546,6 +546,9 @@ pub struct Desktop {
     base_size: LogicalSize<f64>,
     rest_window: Mutex<Option<RestWindowSession>>,
     suppress_position_save_until: Mutex<Option<std::time::Instant>>,
+    rest_status_label: Mutex<String>,
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    rest_can_trigger_now: AtomicBool,
     settings_window: Mutex<()>,
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     visible: AtomicBool,
@@ -1633,6 +1636,9 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         base_size: LogicalSize::new(config.width, config.height),
         rest_window: Mutex::new(None),
         suppress_position_save_until: Mutex::new(None),
+        rest_status_label: Mutex::new("休息提醒：未开启".into()),
+        #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+        rest_can_trigger_now: AtomicBool::new(false),
         settings_window: Mutex::new(()),
         #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
         visible: AtomicBool::new(true),
@@ -2139,6 +2145,38 @@ pub fn leave_rest_reminder_window(
     Ok(())
 }
 
+#[tauri::command]
+pub fn set_rest_status(
+    app: AppHandle,
+    desktop: State<'_, Desktop>,
+    label: String,
+    can_rest_now: bool,
+) -> Result<(), String> {
+    *desktop.rest_status_label.lock().unwrap() = label.clone();
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    {
+        desktop
+            .rest_can_trigger_now
+            .store(can_rest_now, Ordering::Relaxed);
+        if let Some(items) = desktop.tray_items.get() {
+            let _ = items.rest_status.set_text(&label);
+            let _ = items.rest_now.set_enabled(can_rest_now);
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(context_menu) = desktop.context_menu.lock().unwrap().as_ref() {
+            let _ = context_menu.rest_status.set_text(&label);
+            let _ = context_menu.rest_now.set_enabled(can_rest_now);
+        }
+    }
+    let _ = app.emit("pet-rest-status", label);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn get_rest_status(desktop: State<'_, Desktop>) -> String {
+    desktop.rest_status_label.lock().unwrap().clone()
+}
+
 pub fn remember_position(app: &AppHandle, at: PhysicalPosition<i32>) {
     let Some(desktop) = app.try_state::<Desktop>() else {
         return;
@@ -2258,6 +2296,8 @@ pub fn flush_settings(app: &AppHandle) {
 
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 struct TrayItems {
+    rest_status: MenuItem<tauri::Wry>,
+    rest_now: MenuItem<tauri::Wry>,
     visibility: MenuItem<tauri::Wry>,
     pause: MenuItem<tauri::Wry>,
     click_through: MenuItem<tauri::Wry>,
@@ -2266,6 +2306,8 @@ struct TrayItems {
 #[cfg(target_os = "linux")]
 struct ContextMenu {
     menu: tauri::menu::Menu<tauri::Wry>,
+    rest_status: MenuItem<tauri::Wry>,
+    rest_now: MenuItem<tauri::Wry>,
     pause: MenuItem<tauri::Wry>,
 }
 
@@ -2273,7 +2315,11 @@ struct ContextMenu {
 fn rebuild_linux_context_menu(app: &AppHandle, desktop: &Desktop) -> tauri::Result<()> {
     let meta = resolve_active_menu_metadata(desktop);
     let paused = desktop.paused.load(Ordering::Relaxed);
+    let rest_label = desktop.rest_status_label.lock().unwrap().clone();
+    let can_rest_now = desktop.rest_can_trigger_now.load(Ordering::Relaxed);
     let item = |id: &str, label: &str| MenuItem::with_id(app, id, label, true, None::<&str>);
+    let rest_status = MenuItem::with_id(app, "rest-status", &rest_label, false, None::<&str>)?;
+    let rest_now = MenuItem::with_id(app, "rest-now", "立即休息", can_rest_now, None::<&str>)?;
     let switch_character = item("switch-character", &meta.switch_label)?;
     let pause = item(
         "pause-input",
@@ -2285,6 +2331,8 @@ fn rebuild_linux_context_menu(app: &AppHandle, desktop: &Desktop) -> tauri::Resu
     )?;
 
     let mut builder = MenuBuilder::new(app)
+        .items(&[&rest_status, &rest_now])
+        .separator()
         .text("settings", "设置…")
         .separator()
         .items(&[&switch_character]);
@@ -2332,6 +2380,8 @@ fn rebuild_linux_context_menu(app: &AppHandle, desktop: &Desktop) -> tauri::Resu
         .build()?;
     *desktop.context_menu.lock().unwrap() = Some(ContextMenu {
         menu: context_menu,
+        rest_status,
+        rest_now,
         pause,
     });
     Ok(())
@@ -2341,13 +2391,19 @@ fn rebuild_linux_context_menu(app: &AppHandle, desktop: &Desktop) -> tauri::Resu
 fn setup_tray(app: &App, tray: &TrayIcon) -> tauri::Result<()> {
     let desktop = app.state::<Desktop>();
     let click_through = desktop.click_through.load(Ordering::Relaxed);
+    let rest_label = desktop.rest_status_label.lock().unwrap().clone();
+    let can_rest_now = desktop.rest_can_trigger_now.load(Ordering::Relaxed);
     let item = |id: &str, label: &str| MenuItem::with_id(app, id, label, true, None::<&str>);
     let items = TrayItems {
+        rest_status: MenuItem::with_id(app, "rest-status", &rest_label, false, None::<&str>)?,
+        rest_now: MenuItem::with_id(app, "rest-now", "立即休息", can_rest_now, None::<&str>)?,
         visibility: item("visibility", "隐藏桌宠")?,
         pause: item("pause-input", "暂停键鼠响应")?,
         click_through: item("click-through", click_through_label(click_through))?,
     };
     let menu = MenuBuilder::new(app)
+        .items(&[&items.rest_status, &items.rest_now])
+        .separator()
         .text("settings", "设置…")
         .separator()
         .items(&[&items.visibility, &items.pause, &items.click_through])
@@ -2415,6 +2471,7 @@ fn menu_action_for_id(
         "click-through" if click_through => MenuAction::DisablePassThrough,
         "click-through" => MenuAction::EnablePassThrough,
         "reset-position" => MenuAction::Reset,
+        "rest-now" => MenuAction::RestNow,
         "quit" => MenuAction::Quit,
         _ => return None,
     })
@@ -2607,6 +2664,7 @@ pub enum MenuAction {
     EnablePassThrough,
     DisablePassThrough,
     Reset,
+    RestNow,
     Quit,
 }
 
@@ -2752,6 +2810,10 @@ pub fn run_menu_action(app: &AppHandle, action: MenuAction) -> Result<(), String
                 let scale = desktop.file.lock().unwrap().saved.preferences.scale;
                 reset_position(&window, desktop.size(scale))?;
                 set_visible(&window, &desktop, true)?;
+            }
+            MenuAction::RestNow => {
+                set_visible(&window, &desktop, true)?;
+                let _ = window.emit("pet-rest-now", ());
             }
             MenuAction::Quit => unreachable!(),
         }
@@ -4229,6 +4291,10 @@ mod tests {
         assert_eq!(
             menu_action_for_id("reset-position", true, false, false, Character::一二),
             Some(MenuAction::Reset)
+        );
+        assert_eq!(
+            menu_action_for_id("rest-now", true, false, false, Character::一二),
+            Some(MenuAction::RestNow)
         );
         assert_eq!(
             menu_action_for_id("quit", true, false, false, Character::一二),

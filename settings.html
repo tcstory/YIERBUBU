@@ -165,8 +165,8 @@
               <label class="switch-row">
                 触发条件
                 <select id="rest-reminder-condition" aria-describedby="rest-reminder-rule">
-                  <option value="noFishing">未触发摸鱼动作</option>
-                  <option value="interval">到时间就提醒</option>
+                  <option value="noFishing">未触发摸鱼动作（2 分钟停敲重置）</option>
+                  <option value="interval">按固定间隔（仅按空闲重置）</option>
                 </select>
               </label>
               <label class="switch-row">休息时移动到屏幕中间并放大<input type="checkbox" id="rest-reminder-center" checked></label>
@@ -189,6 +189,7 @@
               </div>
             </fieldset>
             <p id="rest-reminder-rule">转椅摸鱼或偷偷玩手机时，重新计时。</p>
+            <p id="rest-reminder-live-status" role="status" hidden></p>
           </section>
           <section id="character-packs-panel" aria-labelledby="character-packs-title" hidden>
             <div class="switch-row pack-toolbar">

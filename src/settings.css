@@ -264,7 +264,8 @@ h2 {
 }
 
 #power-saving-hint,
-#rest-reminder-rule {
+#rest-reminder-rule,
+#rest-reminder-live-status {
   margin: 0 0 8px;
   color: #725347;
   font-size: 13px;

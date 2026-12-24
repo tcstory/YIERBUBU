@@ -113,6 +113,8 @@ fn main() {
             desktop::start_pet_dragging,
             desktop::enter_rest_reminder_window,
             desktop::leave_rest_reminder_window,
+            desktop::set_rest_status,
+            desktop::get_rest_status,
             updater::check_for_updates,
             updater::get_update_state,
             updater::install_pending_update,
