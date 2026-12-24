@@ -250,6 +250,10 @@ h1 {
   display: none;
 }
 
+#rest-reminder-countdown {
+  font-variant-numeric: tabular-nums;
+}
+
 #rest-reminder-controls button {
   padding: 4px 10px;
   border: 1.5px solid #4a251f;
