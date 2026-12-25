@@ -1255,6 +1255,31 @@ function installPetMock(pack, mac = false) {
       tick(4000);
       wearing('一二');
 
+      // Built-in rest reminder postpone button must stay clickable without replacing its text node mid-click.
+      emit('pet-preferences', {
+        ...prefs,
+        restReminder: { enabled: true, minutes: 28, condition: 'interval', breakMinutes: 5, postponeMinutes: 3, idleResetMinutes: 5 },
+      });
+      emit('pet-rest-now');
+      tick(5000);
+      const restControls = document.querySelector('#rest-reminder-controls');
+      const postponeBtn = document.querySelector('#rest-reminder-postpone');
+      check(!restControls.hidden && !postponeBtn.hidden, 'Rest postpone controls did not appear');
+      const btnRect = postponeBtn.getBoundingClientRect();
+      check(btnRect.width > 0 && btnRect.height > 0, 'Rest postpone button has zero bounds');
+      check(
+        document.elementFromPoint(btnRect.left + btnRect.width / 2, btnRect.top + btnRect.height / 2) === postponeBtn,
+        'Rest postpone button is covered at its center',
+      );
+      const initialBtnTextNode = postponeBtn.firstChild;
+      postponeBtn.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' }));
+      tick(1200);
+      check(postponeBtn.firstChild === initialBtnTextNode, 'Rest postpone button text node replaced during click');
+      postponeBtn.click();
+      tick(1500);
+      check(restControls.hidden, 'Rest postpone button click did not dismiss active rest');
+      emit('pet-preferences', prefs);
+
       emit('pet-interact', 'headStack');
       tick(800);
       emit('pet-exit');

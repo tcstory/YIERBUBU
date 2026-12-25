@@ -728,7 +728,7 @@ async function startBearScene(
 
   function syncRestControls(now = performance.now()): void {
     if (restReminder?.phase === 'vector' && restReminder.respondBy !== null) {
-      restButtonLabel.textContent = '点我伸懒腰';
+      if (restButtonLabel.textContent !== '点我伸懒腰') restButtonLabel.textContent = '点我伸懒腰';
       restButton.hidden = false;
       restPostponeButton.hidden = true;
       restCountdown.hidden = true;
@@ -742,10 +742,16 @@ async function startBearScene(
       || (restReminder?.phase === 'closing' && restReminder.startBreak)
     ) {
       const endsAt = restReminder.endsAt ?? (now + restPreferences.breakMinutes * 60_000);
+      const postponeText = `推迟 ${restPreferences.postponeMinutes} 分钟`;
+      const countdownText = `休息中 ${formatRestDuration(endsAt - now)}`;
       restButton.hidden = true;
-      restPostponeButton.textContent = `推迟 ${restPreferences.postponeMinutes} 分钟`;
+      if (restPostponeButton.textContent !== postponeText) {
+        restPostponeButton.textContent = postponeText;
+      }
       restPostponeButton.hidden = false;
-      restCountdown.textContent = `休息中 ${formatRestDuration(endsAt - now)}`;
+      if (restCountdown.textContent !== countdownText) {
+        restCountdown.textContent = countdownText;
+      }
       restCountdown.hidden = false;
       restFinishEarlyButton.hidden = false;
       restControls.hidden = false;
@@ -1041,12 +1047,12 @@ async function startBearScene(
     endActiveRest(performance.now(), false);
     render();
   });
-  for (const control of [restButton, restPostponeButton, restFinishEarlyButton]) {
-    for (const event of ['pointerenter', 'pointerleave', 'pointerdown', 'pointerup', 'focus', 'blur']) {
-      control.addEventListener(event, () => {
-        if (!control.hidden) scheduleMotion();
-      });
-    }
+  // Only the invisible canvas-painted vector rest button needs canvas repaints on hover/press;
+  // mutating HTML controls during pointerdown/rAF breaks native button click in WebKitGTK.
+  for (const event of ['pointerenter', 'pointerleave', 'pointerdown', 'pointerup', 'focus', 'blur']) {
+    restButton.addEventListener(event, () => {
+      if (!restButton.hidden) scheduleMotion();
+    });
   }
 
   function clearKeyProjections(): void {
