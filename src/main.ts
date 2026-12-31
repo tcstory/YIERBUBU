@@ -822,6 +822,7 @@ async function startBearScene(
       postponeMs,
     };
     syncRestControls(now);
+    if (!stretch) leaveRestWindow();
     if (activeIdle) beginIdleExit(now);
     scheduleMotion();
   }
@@ -3182,6 +3183,10 @@ async function startBearScene(
         beginIdleExit(now);
         idleExit = null;
         finishRestReminder(now);
+      } else if (restReminder?.phase === 'closing' && !restReminder.startBreak && !restReminder.stretch) {
+        const now = performance.now();
+        idleExit = null;
+        finishRestReminder(now, restReminder.postponeMs);
       }
       if (!windowVisible || !restReminder) clearRestTimer();
       window.clearTimeout(idleTimer);

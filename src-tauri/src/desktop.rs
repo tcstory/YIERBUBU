@@ -2107,7 +2107,9 @@ fn restore_rest_window_if_active(window: &WebviewWindow, desktop: &Desktop) {
         )
     };
     let size = desktop.size(saved_scale);
-    let _ = resize_window(window, size);
+    if let Err(error) = resize_window(window, size) {
+        eprintln!("failed to restore pet size after rest reminder: {error}");
+    }
     #[cfg(target_os = "macos")]
     let _ = restore_macos_position(window, session.saved_position, size);
     #[cfg(not(target_os = "macos"))]
@@ -2121,6 +2123,10 @@ fn restore_rest_window_if_active(window: &WebviewWindow, desktop: &Desktop) {
         };
         if let Err(error) = result {
             eprintln!("failed to restore pet position after rest reminder: {error}");
+        }
+        #[cfg(windows)]
+        if let Err(error) = window.set_size(size) {
+            eprintln!("failed to re-apply pet size after rest restore: {error}");
         }
     }
     if always_on_top {
@@ -3267,6 +3273,8 @@ pub struct PetMenuState {
     theme: &'static str,
     switch_label: String,
     menu_actions: Vec<MenuActionSummary>,
+    rest_status_label: String,
+    rest_can_trigger_now: bool,
     expand_left: bool,
     layout_seq: u64,
 }
@@ -3284,6 +3292,8 @@ pub fn pet_menu_state(desktop: State<'_, Desktop>) -> PetMenuState {
         theme: meta.theme,
         switch_label: meta.switch_label,
         menu_actions: meta.menu_actions,
+        rest_status_label: desktop.rest_status_label.lock().unwrap().clone(),
+        rest_can_trigger_now: desktop.rest_can_trigger_now.load(Ordering::Relaxed),
         expand_left: desktop.pet_menu_expand_left.load(Ordering::Relaxed),
         layout_seq: desktop.pet_menu_layout_seq.load(Ordering::Relaxed),
     }

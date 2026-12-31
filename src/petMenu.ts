@@ -12,6 +12,8 @@ interface PetMenuState {
   theme?: 'warm' | 'cool';
   switchLabel?: string;
   menuActions?: readonly MenuActionSummary[];
+  restStatusLabel?: string;
+  restCanTriggerNow?: boolean;
   expandLeft?: boolean;
   layoutSeq?: number;
 }
@@ -24,6 +26,8 @@ type CategoryId = 'eat' | 'drink' | 'do';
 
 const stage = document.querySelector<HTMLDivElement>('#menu-stage')!;
 const rootMenu = document.querySelector<HTMLDivElement>('#menu-root')!;
+const restStatus = document.querySelector<HTMLDivElement>('#rest-status')!;
+const restNow = document.querySelector<HTMLButtonElement>('#rest-now')!;
 const interactTrigger = document.querySelector<HTMLButtonElement>('#interact-trigger')!;
 const interactMenu = document.querySelector<HTMLDivElement>('#submenu-interact')!;
 const customInteractMenu = document.querySelector<HTMLDivElement>('#submenu-custom-interact')!;
@@ -77,7 +81,9 @@ function clearTimers() {
 }
 
 function menuItems(panel: HTMLElement): HTMLButtonElement[] {
-  return [...panel.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].filter((el) => !el.hidden);
+  return [...panel.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].filter(
+    (el) => !el.hidden && !el.disabled,
+  );
 }
 
 function activeInteractPanel(): HTMLDivElement {
@@ -293,7 +299,13 @@ function applyCharacter(character: Character) {
   }
 }
 
+function applyRestStatus(label?: string, canTriggerNow?: boolean) {
+  if (label !== undefined) restStatus.textContent = label;
+  if (canTriggerNow !== undefined) restNow.disabled = !canTriggerNow;
+}
+
 function applyMenuState(state: PetMenuState) {
+  applyRestStatus(state.restStatusLabel, state.restCanTriggerNow);
   currentSelectionVersion = state.selectionVersion ?? 0;
   const isBuiltin = state.isBuiltin !== false;
   if (isBuiltin) {
@@ -431,7 +443,9 @@ for (const item of rootMenu.querySelectorAll<HTMLButtonElement>('[role="menuitem
     });
   } else {
     item.addEventListener('pointerenter', () => scheduleCloseSubmenus());
-    item.addEventListener('click', () => dismiss(item.dataset.action));
+    item.addEventListener('click', () => {
+      if (!item.disabled) dismiss(item.dataset.action);
+    });
   }
 }
 
@@ -582,6 +596,13 @@ void currentWindow?.listen<CharacterSelectionSnapshot>('pet-character-selection'
 }).catch(console.error);
 void currentWindow?.listen<boolean>('pet-menu-layout', ({ payload }) => {
   applyExpand(payload);
+}).catch(console.error);
+void currentWindow?.listen<string>('pet-rest-status', ({ payload }) => {
+  applyRestStatus(payload);
+  const metrics = measureMenuLayout();
+  if (metrics.width > window.innerWidth || metrics.height > window.innerHeight) {
+    void refresh().catch(console.error);
+  }
 }).catch(console.error);
 
 window.addEventListener('resize', repositionOpenPanels);

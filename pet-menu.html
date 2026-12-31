@@ -10,6 +10,9 @@
   <!-- WebKit can paint before the module knows the direction and character. Keep layout measurable. -->
   <div class="menu-stage" id="menu-stage" style="visibility: hidden">
     <div role="menu" aria-label="桌宠快捷菜单" class="menu-panel menu-root" id="menu-root">
+      <div class="menu-status" id="rest-status" aria-live="polite">休息提醒：未开启</div>
+      <button role="menuitem" type="button" data-action="restNow" id="rest-now">立即休息</button>
+      <hr>
       <button role="menuitem" type="button" data-action="settings">设置…</button>
       <hr>
       <button role="menuitem" type="button" data-action="switchCharacter" id="switch-character">让布布交班</button>

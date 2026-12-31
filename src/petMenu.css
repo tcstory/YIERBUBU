@@ -165,6 +165,24 @@ button[aria-expanded="true"] {
 button:active {
   background: var(--menu-active-bg);
 }
+.menu-status {
+  padding: 4px 11px;
+  font-size: 12px;
+  line-height: 1.25;
+  white-space: nowrap;
+  opacity: 0.72;
+  cursor: default;
+}
+button:disabled {
+  opacity: 0.48;
+  cursor: default;
+}
+button:disabled:hover,
+button:disabled:focus-visible,
+button:disabled:active {
+  background: transparent;
+  color: inherit;
+}
 hr {
   margin: 4px 6px;
   height: 1px;

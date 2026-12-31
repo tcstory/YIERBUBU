@@ -168,9 +168,12 @@ function installPetMock(pack, mac = false) {
   const emit = (name, payload) => handlers[name]({ payload });
   const confirmations = [];
   const monitors = [];
+  const restWindowCalls = [];
   window.__TAURI__ = {
     window: { getCurrentWindow: () => ({ listen: async (key, handler) => { handlers[key] = handler; } }) },
     core: { async invoke(command, args) {
+      if (command === 'enter_rest_reminder_window') restWindowCalls.push('enter');
+      if (command === 'leave_rest_reminder_window') restWindowCalls.push('leave');
       if (command === 'ai_status') return {
         revision: 0, preferences: { codex: false, claude: false, reactions: false, team: false },
         codex: { active: 0, pending: 0 }, claude: { active: 0, pending: 0 }, notice: null,
@@ -1276,8 +1279,16 @@ function installPetMock(pack, mac = false) {
       tick(1200);
       check(postponeBtn.firstChild === initialBtnTextNode, 'Rest postpone button text node replaced during click');
       postponeBtn.click();
+      check(restControls.hidden && restWindowCalls.join() === 'enter,leave', 'Rest postpone did not leave centered rest window immediately: ' + restWindowCalls.join());
       tick(1500);
-      check(restControls.hidden, 'Rest postpone button click did not dismiss active rest');
+      // Also check postponing immediately during the initial 4s rubbing phase.
+      tick(2500); // Allow headphones to finish putting back on after first rest.
+      emit('pet-rest-now');
+      tick(2500);
+      check(!restControls.hidden && restWindowCalls.join() === 'enter,leave,enter', 'Second rest did not enter centered rest window: ' + restWindowCalls.join());
+      postponeBtn.click();
+      check(restControls.hidden && restWindowCalls.join() === 'enter,leave,enter,leave', 'Rubbing-phase postpone did not leave centered rest window immediately: ' + restWindowCalls.join());
+      tick(1500);
       emit('pet-preferences', prefs);
 
       emit('pet-interact', 'headStack');
@@ -1828,6 +1839,8 @@ async function runTests(port, baseUrl) {
         switchLabel: '叫布布来顶班',
         selectionVersion: 1,
         menuActions: [],
+        restStatusLabel: '下次休息：约 28 分钟后（16:48）',
+        restCanTriggerNow: true,
         expandLeft: false,
         layoutSeq: 1,
       },
@@ -1874,6 +1887,10 @@ async function runTests(port, baseUrl) {
       const builtinInteractVisible = !document.querySelector('#interact-trigger').hidden;
       const builtinTheme = document.documentElement.dataset.theme;
       const builtinSwitch = document.querySelector('#switch-character').textContent;
+      const restStatusText = document.querySelector('#rest-status')?.textContent;
+      const restNowEnabled = !document.querySelector('#rest-now')?.disabled;
+      window.__menuMock.emit('pet-rest-status', '下次休息：约 27 分钟后（16:48）');
+      const liveRestStatusText = document.querySelector('#rest-status')?.textContent;
       if (document.querySelector('#submenu-do [data-interact]')?.dataset.interact !== 'headStack') {
         throw new Error('Head stack should be first in the builtin action submenu');
       }
@@ -1962,6 +1979,9 @@ async function runTests(port, baseUrl) {
         builtinInteractVisible,
         builtinTheme,
         builtinSwitch,
+        restStatusText,
+        restNowEnabled,
+        liveRestStatusText,
         zeroInteractHidden,
         zeroTheme,
         zeroSwitch,
@@ -1978,6 +1998,12 @@ async function runTests(port, baseUrl) {
     `);
 
     assert(menuChecks.builtinInteractVisible && menuChecks.builtinTheme === 'warm', `Builtin menu check failed: ${JSON.stringify(menuChecks)}`);
+    assert(
+      menuChecks.restStatusText === '下次休息：约 28 分钟后（16:48）'
+        && menuChecks.restNowEnabled
+        && menuChecks.liveRestStatusText === '下次休息：约 27 分钟后（16:48）',
+      `Rest status in pet-menu failed: ${JSON.stringify(menuChecks)}`,
+    );
     assert(menuChecks.zeroInteractHidden && menuChecks.zeroTheme === 'cool' && menuChecks.zeroSwitch === '叫小芽来顶班', `0-action external menu failed: ${JSON.stringify(menuChecks)}`);
     assert(menuChecks.zeroSwitchAfterPrefs === '叫小芽来顶班', 'pet-preferences must not clobber external pack menu label');
     assert(menuChecks.zeroFit.width < menuChecks.builtinFit.width - 100, `0-action menu width should collapse to root-only: ${menuChecks.zeroFit.width} vs ${menuChecks.builtinFit.width}`);
